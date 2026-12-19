@@ -522,6 +522,9 @@ function pickMC(k){const c=sess.cur;if(c.picked!=null)return;c.picked=k;const ri
 /* ---------- session ---------- */
 let tab='home',sess=null,bankChap=0,bankQ='',bankOpen={};
 function strength(id){const c=card(id);if(!c)return null;const t=dnum(today());const base=[5,25,40,55,70,85,100][c.b]||5;const over=Math.max(0,t-c.d);return Math.round(base*Math.pow(0.5,over/(INTV[c.b]+1)))}
+function barsOf(v){return v===null?0:v>=85?4:v>=60?3:v>=35?2:1}
+function sbarHTML(n){const cl=n===4?'#e9b93a':n===3?'#4f7d4a':n===2?'#e8833a':'#c9483b';return `<span class="sbar">${[1,2,3,4].map(i=>`<i style="height:${3+i*2}px;background:${i<=n?cl:'#e2dbcc'}"></i>`).join('')}</span>`}
+function famLine(id,s0){const n0=barsOf(s0),n1=bars(id);const t=s0===null?'新題，開始記錄':n1>n0?'<b style="color:var(--g)">↑ 變熟了</b>':n1<n0?'<b style="color:var(--r)">↓ 需要加強</b>':'維持';return `<div class="row" style="justify-content:center;gap:8px;margin-top:8px;font-size:14px">熟悉度 ${s0===null?'':sbarHTML(n0)+' → '}${sbarHTML(n1)} ${t}</div>`}
 function bars(id){const s=strength(id);if(s===null)return 0;return s>=85?4:s>=60?3:s>=35?2:1}
 function lessonPick(){
   const t=dnum(today()),r=dayRec(),p=pool(),L=S.settings.size;
@@ -672,7 +675,7 @@ function rSession(){
      ${c.opts.map((o,k)=>`<button class="ans" style="display:block;width:100%;text-align:left;font-size:15px;border:2px solid ${done?(o.ok?'var(--g)':(k===c.picked?'var(--r)':'transparent')):'transparent'};${done&&o.ok?'background:var(--g2)':''}${done&&!o.ok&&k===c.picked?'background:var(--r2)':''}" onclick="pickMC(${k})"><b>${'ABCD'[k]}.</b> ${esc(o.t)}</button>`).join('')}
      ${done?`<div class="score">${c.opts[c.picked].ok?'🎯 答對了！':'❌ 正確答案是 '+'ABCD'[c.opts.findIndex(o=>o.ok)]}</div>${TIPS[d.id]?`<div class="hint">📌 記憶口訣：<b>${esc(TIPS[d.id])}</b></div>`:''}${aidsHTML(d)}<button class="btn pri" style="margin-top:12px" onclick="nextCard()">下一題 →</button>`:''}`;
   }else if(c.m==='flash'){
-    body=c.revealed?`<div class="ans">${esc(d.a)}</div>${TIPS[d.id]||items(d.a).length>1?`<div class="hint">${hintHTML(d)}</div>`:''}${aidsHTML(d)}
+    body=c.revealed?`<div class="ans">${esc(d.a)}</div>
       <div class="grade"><button class="gb" onclick="fl(0)">😵 不會</button><button class="gm" onclick="fl(1)">🤔 模糊</button><button class="gg" onclick="fl(2)">😎 會了</button></div>`
      :`<div class="sub small" style="margin-top:12px">先在心裡（或嘴上）完整說一遍，再翻開對答案。</div>${c.hint?`<div class="hint">${hintHTML(d)}</div>`:''}
       <div class="row" style="margin-top:12px"><button class="btn ghost" style="flex:1" onclick="sess.cur.hint=true;render()">💡 提示</button><button class="btn pri" style="flex:2" onclick="sess.cur.revealed=true;render()">翻開答案</button></div>`;
@@ -681,7 +684,7 @@ function rSession(){
     const finished=c.placed.length===c.target.length;
     body=`<div class="sub small" style="margin-top:8px">依正確順序點選片段（錯了會搖一下）</div>
      <div class="slots"><span class="ok">${placed}</span>${finished?'':'<span class="sub">▍</span>'}</div>
-     ${finished?`<div class="score">${c.mist===0?'🎯 完美！':c.mist<=2?'👍 錯 '+c.mist+' 次':'💪 錯 '+c.mist+' 次'}</div>${aidsHTML(d)}<button class="btn pri" style="margin-top:10px" onclick="nextCard()">下一題 →</button>`
+     ${finished?`<div class="score">${c.mist===0?'🎯 完美！':c.mist<=2?'👍 錯 '+c.mist+' 次':'💪 錯 '+c.mist+' 次'}</div>${famLine(c.id,c.s0)}<button class="btn pri" style="margin-top:10px" onclick="nextCard()">下一題 →</button>`
      :`<div class="tiles">${c.tiles.map((o,k)=>`<button class="tile ${c.used.includes(k)?'used':''}" id="t${k}" onclick="tap(${k})">${esc(o.t)}</button>`).join('')}</div>
        ${c.hint?`<div class="hint">${hintHTML(d)}</div>`:`<button class="btn ghost" style="margin-top:12px" onclick="sess.cur.hint=true;render()">💡 提示</button>`}`}`;
   }else{
@@ -696,18 +699,18 @@ function rSession(){
        <div class="sub small" style="margin-top:6px"><span style="color:var(--r);font-weight:700;text-decoration:underline">紅色底線</span>＝漏寫或寫錯的字，<span style="color:var(--r);text-decoration:line-through">刪除線</span>＝多寫的字</div>
        <div class="diff">${r.html}</div>
        <div class="ans" style="font-size:15px"><b>標準答案</b>\n${esc(d.a)}</div>
-       ${TIPS[d.id]?`<div class="hint">📌 記憶口訣：<b>${esc(TIPS[d.id])}</b></div>`:''}${aidsHTML(d)}
+       ${famLine(c.id,c.s0)}
        <button class="btn pri" style="margin-top:12px" onclick="nextCard()">下一題 →</button>`;
     }
   }
   app.innerHTML=`<div class="top"><button class="x" onclick="quitSess()">✕</button><div class="bar g"><i style="width:${pct}%"></i></div><span class="sub small">${sess.combo>=2?'🔥'+sess.combo:''}</span></div>
   <div class="card"><div class="row" style="justify-content:space-between"><span class="modebadge">${mname}</span><span class="tag">${esc(d.ch)}｜${d.n}</span></div>
-  ${kindTag?`<div style="margin-top:6px">${kindTag}</div>`:''}<div class="q">${esc(d.q)}${simOf[d.id]?'<span class="simtag">⚠️ 有相似題</span>':''}</div>${body}</div>
+  ${kindTag?`<div style="margin-top:6px">${kindTag}</div>`:''}<div class="q">${esc(d.q)}</div>${body}</div>
   <a class="editlink" onclick="openEdit('${d.id}')">✏️ 這題題目或答案有錯？直接更正</a>
   <div class="row sub small" style="justify-content:center">${esc(S.name)} 正在等你餵食 🍖 本輪 +${sess.xp} XP</div>`;
   if(c.m==='write'&&!c.result){const t=document.getElementById('inp');if(t&&!c.input)setTimeout(()=>t.focus(),50)}
 }
-function fl(q){award([1,2,4][q]);grade(q);nextCard()}
+function fl(q){const id=sess.cur.id,s0=sess.cur.s0;award([1,2,4][q]);grade(q);const n0=barsOf(s0),n1=bars(id);floatXP(q===0?'❌ 熟悉度 '+n1+'/4':'✅ 熟悉度 '+n1+'/4'+(s0!==null&&n1>n0?' ↑':''));nextCard()}
 function tap(k){
   const c=sess.cur,o=c.tiles[k];if(c.used.includes(k))return;const exp=c.target[c.placed.length];
   if(o.t===exp.t){c.placed.push(c.placed.length);c.used.push(k);
