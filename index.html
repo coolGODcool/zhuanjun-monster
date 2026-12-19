@@ -436,7 +436,7 @@ function palaceHTML(id){
   if(palText[id])return `<div class="pal">${head}<div class="small" style="font-weight:700;margin-bottom:6px">${d.n}：${esc(d.q)}</div>${ex.map((t,k)=>`<div class="stop"><i>${ROUTE[k][0]}</i><span>${esc(t)}</span></div>`).join('')}</div>`;
   return `<div class="pal">${head}<div class="strip" onclick="event.stopPropagation()"><div class="panel cover"><div class="t">${esc(d.ch)}｜${d.n}</div><div class="qq">${esc(d.q)}</div><div class="n">答案共 ${p.length} 點・往左滑開始 →</div></div>${p.map((t,k)=>`<div class="panel"><div class="qbar">${d.n}：${esc(d.q)}（第 ${k+1}/${p.length} 點）</div>${panelSVG(id,k,t,ex[k])}<div class="cap">${esc(ex[k]||'')}</div></div>`).join('')}</div><div class="swipe">← 左右滑動：封面是題目，後面 ${p.length} 格是答案 →</div></div>`;
 }
-function aidsHTML(d){return simHTML(d)+diagramHTML(d.id)+palaceHTML(d.id)}
+function aidsHTML(d){return simHTML(d)+diagramHTML(d.id)}
 function numSplit(q){const m=q.match(/^[一二三四五六七八九十]+[、，,]\s*/);return m?[m[0],q.slice(m[0].length)]:['',q]}
 function simParts(qs0){const qs=qs0.map(q=>numSplit(q)[1]);let pre=0,suf=0;const m=Math.min(...qs.map(q=>q.length));
   while(pre<m&&qs.every(q=>q[pre]===qs[0][pre]))pre++;
@@ -628,12 +628,16 @@ function rHome(){
 }
 function rStudy(){
   const opts=CHAPTERS.map((c,i)=>({...c,idx:i})).filter(c=>S.settings.exams.includes(c.e));
+  const sel=chalSel(),cp=chalPool();
   app.innerHTML=`<div class="card"><h2>🎯 挑戰模式</h2>
+   <div class="sub small" style="margin-bottom:6px">選章節（可多選）：<a style="color:var(--b);text-decoration:underline" onclick="S.settings.chal=[];save();rStudy()">全選</a></div>
+   <div style="margin-bottom:8px">${CHAPTERS.map((c,i)=>`<button class="chip ${sel.includes(i)?'on':''}" onclick="togChal(${i})">${c.i} ${c.n}</button>`).join('')}</div>
+   <div class="sub small" style="margin-bottom:10px">範圍內共 ${cp.length} 題・已學過 ${cp.filter(d=>card(d.id)).length} 題</div>
    <button class="btn sec" style="margin-bottom:8px" onclick="startSession(weakIds(),'auto','弱點加強')">🩹 弱點加強（強度最低的 15 題）</button>
-   <button class="btn sec" style="margin-bottom:8px" onclick="startSession(shuffle(pool().filter(d=>card(d.id)).map(d=>d.id)).slice(0,10),'write','默寫衝刺')">✍️ 默寫衝刺（已學過隨機10題）</button>
-   <button class="btn sec" onclick="startSession(shuffle(pool().map(d=>d.id)).slice(0,15),'order','重組挑戰')">🧩 重組挑戰（隨機15題）</button></div>
+   <button class="btn sec" style="margin-bottom:8px" onclick="startSession(shuffle(chalPool().filter(d=>card(d.id)).map(d=>d.id)).slice(0,10),'write','默寫衝刺')">✍️ 默寫衝刺（已學過隨機 10 題）</button>
+   <button class="btn sec" onclick="startSession(shuffle(chalPool().map(d=>d.id)).slice(0,15),'order','重組挑戰')">🧩 重組挑戰（隨機 15 題）</button></div>
    <div class="card" onclick="tab='sim';render()" style="background:#fff4e0;border-color:#f0c27a"><h2>⚠️ 相似題對照（${SIM.length} 組）</h2><div class="small" style="line-height:1.6">長得像、答案不同的題目放在一起比，標出差別和記法，還能整組一起重組練習。<b>›</b></div></div>
-   <div class="card" onclick="tab='palace';render()" style="background:#efe6f7;border-color:#dccbef"><h2>🏰 答案漫畫＆圖解</h2><div class="small" style="line-height:1.6">題目＋原文答案，一格一點，配上圖解。<b>›</b></div></div>
+   <div class="card" onclick="tab='palace';render()" style="background:#efe6f7;border-color:#dccbef"><h2>📊 圖解</h2><div class="small" style="line-height:1.6">順序、層級、數字和易混淆的題，畫成圖表。<b>›</b></div></div>
    <div class="card"><h2>📂 依章節練習</h2><div class="sub small" style="margin-bottom:8px">題型：<span id="mchips"></span></div>
    ${opts.map(c=>{const ids=DATA.filter(d=>d.ch===c.n).map(d=>d.id);const m=ids.filter(mastered).length,l=ids.filter(learned).length;
      return `<div class="skill" onclick="startSession(chapIds(${c.idx}),studyMode,'${c.n}')"><div class="ic" style="filter:none;opacity:1">${c.i}</div><div class="bd"><b>${c.n}</b><div class="bar g" style="height:7px;margin-top:6px"><i style="width:${l/ids.length*100}%"></i></div><div class="sub small">已會 ${l}/${ids.length}・熟記 ${m}</div></div><span>›</span></div>`}).join('')}</div>`;
@@ -645,10 +649,9 @@ let palChap=0;
 function rPalace(){
   const chs=CHAPTERS.map((c,i)=>({...c,idx:i})).filter(c=>S.settings.exams.includes(c.e));
   if(!chs.find(c=>c.idx===palChap))palChap=chs[0]?chs[0].idx:0;
-  const qs=DATA.filter(d=>d.ch===CHAPTERS[palChap].n&&(PALACE[d.id]||DIAG[d.id]));
-  app.innerHTML=`<div class="top"><button class="x" onclick="tab='study';render()">‹</button><h2 style="margin:0">🏰 答案漫畫＆圖解</h2></div>
-  <div class="card small" style="line-height:1.8">
-   <b>怎麼用：</b>先看封面的題目，自己想一遍答案，再往左滑一格一格對原文答案。每一點固定放在營區路線的一個地點，考試時沿路回想。<div class="route" style="margin-top:6px">${ROUTE.map(r=>r[0]+' '+r[1]).join(' → ')}</div></div></div>
+  const qs=DATA.filter(d=>d.ch===CHAPTERS[palChap].n&&DIAG[d.id]);
+  app.innerHTML=`<div class="top"><button class="x" onclick="tab='study';render()">‹</button><h2 style="margin:0">📊 圖解</h2></div>
+  <div class="card small" style="line-height:1.8">把順序、層級、數字和易混淆的題畫成圖表，一眼看出結構。</div>
   <div>${chs.map(c=>`<button class="chip ${c.idx===palChap?'on':''}" onclick="palChap=${c.idx};rPalace()">${c.i} ${c.n}</button>`).join('')}</div>
   ${qs.length?qs.map(d=>`<div class="card"><div class="tag">${d.n}</div><div class="q" style="font-size:16px">${esc(d.q)}</div>${aidsHTML(d)}
     <div class="row" style="margin-top:10px"><button class="chip" onclick="startSession(['${d.id}'],'flash','考我')">🃏 考我翻卡</button><button class="chip" onclick="startSession(['${d.id}'],'order','考我')">🧩 重組</button><button class="chip" onclick="startSession(['${d.id}'],'write','考我')">✍️ 默寫</button></div></div>`).join(''):'<div class="card sub">這章的題目多是短答，直接用口訣和默寫最快。</div>'}`;
@@ -656,7 +659,10 @@ function rPalace(){
 
 let studyMode='auto';
 function chapIds(i){const ids=DATA.filter(d=>d.ch===CHAPTERS[i].n).map(d=>d.id);return studyMode==='auto'?ids:shuffle(ids)}
-function weakIds(){return pool().filter(d=>card(d.id)).map(d=>({id:d.id,s:strength(d.id)})).filter(x=>x.s<60).sort((a,b)=>a.s-b.s).slice(0,15).map(x=>x.id)}
+function chalSel(){const c=S.settings.chal||[];return c.length?c:CHAPTERS.map((_,i)=>i)}
+function chalPool(){const sel=chalSel().map(i=>CHAPTERS[i].n);return pool().filter(d=>sel.includes(d.ch))}
+function togChal(i){let c=(S.settings.chal||[]).slice();if(!c.length)c=[i];else if(c.includes(i)){c=c.filter(x=>x!==i)}else c.push(i);if(c.length===CHAPTERS.length)c=[];S.settings.chal=c;save();rStudy()}
+function weakIds(){return chalPool().filter(d=>card(d.id)).map(d=>({id:d.id,s:strength(d.id)})).filter(x=>x.s<60).sort((a,b)=>a.s-b.s).slice(0,15).map(x=>x.id)}
 
 function rSession(){
   const c=sess.cur,d=byId[c.id],pct=sess.done/(sess.done+sess.q.length+1)*100;const kindTag=c.kind==='retry'?'<span class="simtag" style="background:#f7dcd8;color:#c9483b">🔁 剛剛答錯，再一次</span>':c.kind==='boost'?'<span class="simtag" style="background:#dde9f2;color:#3f6b8f">💪 加強練習</span>':'';
