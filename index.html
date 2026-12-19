@@ -84,6 +84,7 @@ textarea{width:100%;min-height:150px;border:1.5px solid var(--line);border-radiu
 .qi{border-bottom:1px solid var(--line);padding:11px 2px}
 .qi:last-child{border:0}
 .qi .qq{display:flex;gap:8px;font-size:15px;line-height:1.5}
+.sbar{display:inline-flex;align-items:flex-end;gap:2px;flex:none;margin-top:5px;height:12px}.sbar i{width:4px;border-radius:2px;display:block}
 .dot{width:10px;height:10px;border-radius:50%;flex:none;margin-top:6px;background:#ddd}
 .qi .aa{white-space:pre-wrap;font-size:15px;line-height:1.75;margin:8px 0 0 18px;color:#403c33}
 .skill{display:flex;gap:12px;align-items:center;padding:9px 0;border-bottom:1px dashed var(--line)}
@@ -444,7 +445,7 @@ function simParts(qs0){const qs=qs0.map(q=>numSplit(q)[1]);let pre=0,suf=0;const
 function simGroupHTML(gi,cur){const g=SIM[gi];const hl=simParts(g.ids.map(i=>byId[i].q));
   return `<div class="sim"><h4>⚠️ 相似題：${esc(g.t)}（${g.ids.length}題）</h4><div class="nt">🧠 <b>區別＆記法：</b>${esc(g.note)}</div>
   ${g.ids.map(i=>{const x=byId[i];return `<div class="it ${i===cur?'me':''}"><div class="sq">${i===cur?'👉 ':''}<span class="sub small">${x.n}　</span>${hl(x.q)}</div><div class="aa">${esc(x.a)}</div></div>`}).join('')}
-  <button class="chip" style="margin-top:6px" onclick="event.stopPropagation();startSession(shuffle(SIM[${gi}].ids),'mc','相似題特訓')">🔤 這組一起練（選擇題）</button></div>`}
+  <button class="chip" style="margin-top:6px" onclick="event.stopPropagation();startSession(shuffle(SIM[${gi}].ids),'order','相似題特訓')">🧩 這組一起練（重組）</button></div>`}
 function simHTML(d){return (simOf[d.id]||[]).map(gi=>simGroupHTML(gi,d.id)).join('')}
 function rSim(){
   const gs=SIM.map((g,gi)=>({g,gi})).filter(x=>x.g.ids.some(i=>S.settings.exams.includes(byId[i].exam)));
@@ -520,44 +521,72 @@ function pickMC(k){const c=sess.cur;if(c.picked!=null)return;c.picked=k;const ri
 
 /* ---------- session ---------- */
 let tab='home',sess=null,bankChap=0,bankQ='',bankOpen={};
-function buildDaily(){
-  const t=dnum(today()),r=dayRec();
-  const p=pool();
-  const due=p.filter(d=>{const c=card(d.id);return c&&c.d<=t}).sort((a,b)=>card(a.id).d-card(b.id).d||card(a.id).b-card(b.id).b);
-  const newLeft=Math.max(0,S.settings.newPerDay-r.newc);
-  const nw=p.filter(d=>!card(d.id)).slice(0,newLeft);
-  return due.concat(nw).slice(0,S.settings.size).map(d=>d.id);
+function strength(id){const c=card(id);if(!c)return null;const t=dnum(today());const base=[5,25,40,55,70,85,100][c.b]||5;const over=Math.max(0,t-c.d);return Math.round(base*Math.pow(0.5,over/(INTV[c.b]+1)))}
+function bars(id){const s=strength(id);if(s===null)return 0;return s>=85?4:s>=60?3:s>=35?2:1}
+function lessonPick(){
+  const t=dnum(today()),r=dayRec(),p=pool(),L=S.settings.size;
+  let newLeft=Math.max(0,S.settings.newPerDay-r.newc);const cand=[];
+  p.forEach(d=>{const c=card(d.id);
+    if(!c){if(newLeft>0){newLeft--;cand.push({id:d.id,w:4})}return}
+    const s=strength(d.id)/100,due=c.d<=t;
+    cand.push({id:d.id,w:(due?3:0)+Math.pow(1-s,2)*5+0.1});});
+  const out=[];
+  while(out.length<L&&cand.length){const sum=cand.reduce((a,x)=>a+x.w,0);let r2=Math.random()*sum,i=0;for(;i<cand.length-1;i++){r2-=cand[i].w;if(r2<=0)break}out.push(cand.splice(i,1)[0].id)}
+  return out;
 }
+function buildDaily(){return lessonPick()}
 function dueCount(){const t=dnum(today());return pool().filter(d=>{const c=card(d.id);return c&&c.d<=t}).length}
+function weakCount(){return pool().filter(d=>{const s=strength(d.id);return s!==null&&s<50}).length}
 function startSession(ids,mode,title){
-  if(!ids.length){toastModal('今天沒有要複習的題目了 🎉','可以到「練習」選章節自由練習，或在設定提高每日新題數。');return}
-  sess={q:ids.slice(),total:ids.length,done:0,mode,title,cur:null,again:{},xp:0,right:0};
+  if(!ids.length){toastModal('目前沒有題目可以練 🎉','可以到「練習」選章節自由練習，或在設定提高每日新題數。');return}
+  sess={q:ids.map(id=>({id,kind:'first'})),total:ids.length,done:0,mode,title,cur:null,graded:{},cleared:{},miss:{},boosted:{},combo:0,best:0,xp:0,right:0,tries:0};
   tab='session';nextCard();
 }
-function autoMode(id){const c=card(id);const b=c?c.b:0;return b===0?'tf':(b===1?'mc':(b<=3?'order':'write'))}
+function autoMode(id){const c=card(id);const b=c?c.b:0;return b<=1?'flash':(b<=3?'order':'write')}
+const EASIER={write:'order',order:'flash',flash:'flash',mc:'flash',tf:'flash'},HARDER={flash:'order',order:'write',write:'write',mc:'order',tf:'order'};
 function nextCard(){
   if(!sess.q.length){finishSession();return}
-  const id=sess.q.shift();const m=sess.mode==='auto'?autoMode(id):sess.mode;
-  sess.cur={id,m,picked:null,revealed:false,hint:false,placed:[],used:[],tiles:null,mist:0,result:null,input:''};
+  const e=sess.q.shift(),id=e.id;const m=e.m||(sess.mode==='auto'?autoMode(id):sess.mode);
+  sess.cur={id,m,kind:e.kind,picked:null,revealed:false,hint:false,placed:[],used:[],tiles:null,mist:0,result:null,input:'',s0:strength(id)};
   if(m==='order'){const ch=chunks(byId[id].a);sess.cur.target=ch;sess.cur.tiles=shuffle(ch.map((c,i)=>({...c,i})))}
   if(m==='tf')sess.cur.tf=makeTF(byId[id]);
   if(m==='mc')sess.cur.opts=makeMC(byId[id]);
   render();
 }
 function grade(q){ // q: 0 fail,1 meh,2 good
-  const id=sess.cur.id,r=dayRec(),t=dnum(today());
-  let c=card(id);if(!c){c=S.cards[id]={b:0,d:t,n:0,ok:0};r.newc++}
-  c.n++;r.rev++;
-  if(q===2){c.b=Math.min(6,c.b+1);c.ok++;sess.right++}
-  else if(q===1){c.b=Math.max(1,c.b)}
-  else{c.b=Math.max(0,c.b-2)}
-  c.d=t+(q===0?0:(q===1?1:INTV[c.b]));
-  if(q===0&&!sess.again[id]){sess.again[id]=1;sess.q.push(id)}
+  const cur=sess.cur,id=cur.id,r=dayRec(),t=dnum(today());sess.tries++;
+  if(!sess.graded[id]){sess.graded[id]=1;
+    let c=card(id);if(!c){c=S.cards[id]={b:0,d:t,n:0,ok:0};r.newc++}
+    c.n++;r.rev++;
+    if(q===2){c.b=Math.min(6,c.b+1);c.ok++}
+    else if(q===1){c.b=Math.max(1,c.b)}
+    else{c.b=Math.max(0,c.b-2)}
+    c.d=t+(q===0?0:(q===1?1:INTV[c.b]));
+  }
+  const sm=sess.mode==='auto';
+  if(q===0){
+    sess.miss[id]=(sess.miss[id]||0)+1;sess.combo=0;
+    const pos=Math.min(sess.q.length,2+Math.floor(Math.random()*2));
+    sess.q.splice(pos,0,{id,kind:'retry',m:sm?EASIER[cur.m]:cur.m});
+  }else{
+    sess.right++;sess.combo++;sess.best=Math.max(sess.best,sess.combo);
+    if(sess.combo%5===0){addXP(5);sess.xp+=5;floatXP('🔥 連對 '+sess.combo+'！+5')}
+    sess.cleared[id]=1;
+    const weak=cur.s0===null||cur.s0<35||sess.miss[id];
+    if(weak&&!sess.boosted[id]&&sess.total>1){sess.boosted[id]=1;
+      const pos=Math.max(Math.min(sess.q.length,3),Math.floor(sess.q.length*(0.5+Math.random()*0.5)));
+      sess.q.splice(pos,0,{id,kind:'boost',m:sm?HARDER[cur.m]:cur.m});}
+  }
   sess.done++;save();
 }
 function finishSession(){
   const s=sess;tab='home';sess=null;render();
-  showModal(`<div style="font-size:46px">🍖</div><h2>練習完成！</h2><p>答對 ${s.right} 題・獲得 <b>${s.xp} XP</b></p><p class="sub">今日進度 ${dayRec().xp} / ${S.settings.goal} XP</p><button class="btn pri" onclick="closeModal()">回去看小怪獸</button>`);
+  const acc=s.tries?Math.round(s.right/s.tries*100):0;
+  const missed=Object.entries(s.miss).sort((a,b)=>b[1]-a[1]);
+  showModal(`<div style="font-size:46px">${acc>=90?'🏆':'🍖'}</div><h2>這課完成！</h2>
+   <p>正確率 <b>${acc}%</b>・最高連對 <b>${s.best}</b>・獲得 <b>${s.xp} XP</b></p>
+   ${missed.length?`<div class="sub small" style="text-align:left;line-height:1.6;margin:8px 0">✅ 答錯的題都已經在這課改正了。下一課會優先再考這些：<br>${missed.slice(0,5).map(([id,n])=>`・${esc(byId[id].n)} ${esc(byId[id].q.slice(0,18))}…（錯 ${n} 次）`).join('<br>')}</div>`:'<p class="sub">全部一次答對，這些題會隔久一點再出現。</p>'}
+   <p class="sub">今日進度 ${dayRec().xp} / ${S.settings.goal} XP</p><button class="btn pri" onclick="closeModal()">回去看小怪獸</button>`);
 }
 function award(n){addXP(n);sess.xp+=n}
 
@@ -575,7 +604,7 @@ function rHome(){
   const line=LINES[md][Math.floor(Math.random()*LINES[md].length)];
   const due=dueCount(),newLeft=Math.max(0,Math.min(S.settings.newPerDay-r.newc,p.filter(d=>!card(d.id)).length));
   const ms=[
-    {t:`複習到期題目（剩 ${due} 題）`,d:due===0&&r.rev>0},
+    {t:`完成 1 課`,d:r.rev>0},
     {t:`學 ${S.settings.newPerDay} 題新題（剩 ${newLeft}）`,d:newLeft===0},
     {t:'默寫一字不錯 3 題',d:r.perfect>=3,x:`${Math.min(3,r.perfect)}/3`},
     {t:`今日 XP 達 ${S.settings.goal}`,d:r.xp>=S.settings.goal,x:`${r.xp}/${S.settings.goal}`}];
@@ -589,23 +618,24 @@ function rHome(){
     <div class="bar g"><i style="width:${Math.min(1,r.xp/S.settings.goal)*100}%"></i></div>
     <div class="stats"><div class="stat"><b>${mast}</b><span>完全熟記</span></div><div class="stat"><b>${lrn}</b><span>已會</span></div><div class="stat"><b>${p.length}</b><span>總題數</span></div></div>
   </div>
-  <button class="btn pri" style="margin-bottom:12px;padding:16px" onclick="startSession(buildDaily(),'auto','今日任務')">🍖 開始今日任務（${Math.min(S.settings.size,due+newLeft)} 題）</button>
+  <button class="btn pri" style="margin-bottom:12px;padding:16px" onclick="startSession(lessonPick(),'auto','一課')">🍖 開始一課（${S.settings.size} 題）</button>
+  <div class="card small" style="display:flex;justify-content:space-around;text-align:center"><div><b style="font-size:18px;color:var(--r)">${weakCount()}</b><div class="sub">待加強</div></div><div><b style="font-size:18px;color:var(--o)">${due}</b><div class="sub">該複習</div></div><div><b style="font-size:18px;color:var(--b)">${newLeft}</b><div class="sub">今日新題</div></div></div>
   <div class="card"><h2>每日任務</h2>${ms.map(m=>`<div class="mission ${m.d?'done':''}"><div class="ck">${m.d?'✓':''}</div><span style="flex:1">${m.t}</span><span class="sub">${m.x||''}</span></div>`).join('')}</div>
-  <div class="card sub small" style="line-height:1.7">💡 題型會跟著熟練度升級：<b>是非題</b>（認得）→ <b>選擇題</b>（分辨陷阱）→ <b>重組</b>（排出順序）→ <b>默寫</b>（一字不錯）。答錯會降回簡單題型；間隔重複會在你快忘記時再考你。</div>`;
+  <div class="card sub small" style="line-height:1.7">💡 像多鄰國一樣：<b>越不熟的題出越多次，越熟的題越少出現</b>。答錯的題這一課內會一直回來（先換簡單題型），答對才算過關；不熟的題答對後還會再加考一次。題型跟著熟練度升級：翻卡（想答案）→ 重組（排順序）→ 默寫（一字不錯）。</div>`;
 }
 function rStudy(){
   const opts=CHAPTERS.map((c,i)=>({...c,idx:i})).filter(c=>S.settings.exams.includes(c.e));
   app.innerHTML=`<div class="card"><h2>🎯 挑戰模式</h2>
-   <button class="btn sec" style="margin-bottom:8px" onclick="startSession(weakIds(),'auto','弱點加強')">🩹 弱點加強（最常錯的題）</button>
+   <button class="btn sec" style="margin-bottom:8px" onclick="startSession(weakIds(),'auto','弱點加強')">🩹 弱點加強（強度最低的 15 題）</button>
    <button class="btn sec" style="margin-bottom:8px" onclick="startSession(shuffle(pool().filter(d=>card(d.id)).map(d=>d.id)).slice(0,10),'write','默寫衝刺')">✍️ 默寫衝刺（已學過隨機10題）</button>
    <button class="btn sec" onclick="startSession(shuffle(pool().map(d=>d.id)).slice(0,15),'order','重組挑戰')">🧩 重組挑戰（隨機15題）</button></div>
-   <div class="card" onclick="tab='sim';render()" style="background:#fff4e0;border-color:#f0c27a"><h2>⚠️ 相似題對照（${SIM.length} 組）</h2><div class="small" style="line-height:1.6">長得像、答案不同的題目放在一起比，標出差別和記法，還能整組一起練。<b>›</b></div></div>
+   <div class="card" onclick="tab='sim';render()" style="background:#fff4e0;border-color:#f0c27a"><h2>⚠️ 相似題對照（${SIM.length} 組）</h2><div class="small" style="line-height:1.6">長得像、答案不同的題目放在一起比，標出差別和記法，還能整組一起重組練習。<b>›</b></div></div>
    <div class="card" onclick="tab='palace';render()" style="background:#efe6f7;border-color:#dccbef"><h2>🏰 答案漫畫＆圖解</h2><div class="small" style="line-height:1.6">題目＋原文答案，一格一點，配上圖解。<b>›</b></div></div>
    <div class="card"><h2>📂 依章節練習</h2><div class="sub small" style="margin-bottom:8px">題型：<span id="mchips"></span></div>
    ${opts.map(c=>{const ids=DATA.filter(d=>d.ch===c.n).map(d=>d.id);const m=ids.filter(mastered).length,l=ids.filter(learned).length;
      return `<div class="skill" onclick="startSession(chapIds(${c.idx}),studyMode,'${c.n}')"><div class="ic" style="filter:none;opacity:1">${c.i}</div><div class="bd"><b>${c.n}</b><div class="bar g" style="height:7px;margin-top:6px"><i style="width:${l/ids.length*100}%"></i></div><div class="sub small">已會 ${l}/${ids.length}・熟記 ${m}</div></div><span>›</span></div>`}).join('')}</div>`;
   const mc=document.getElementById('mchips');
-  [['auto','自動'],['tf','是非'],['mc','選擇'],['flash','翻卡'],['order','重組'],['write','默寫']].forEach(([k,n])=>{const b=document.createElement('button');b.className='chip'+(studyMode===k?' on':'');b.textContent=n;b.onclick=e=>{e.stopPropagation();studyMode=k;rStudy()};mc.appendChild(b)});
+  [['auto','自動'],['flash','翻卡'],['order','重組'],['write','默寫']].forEach(([k,n])=>{const b=document.createElement('button');b.className='chip'+(studyMode===k?' on':'');b.textContent=n;b.onclick=e=>{e.stopPropagation();studyMode=k;rStudy()};mc.appendChild(b)});
 }
 
 let palChap=0;
@@ -618,15 +648,15 @@ function rPalace(){
    <b>怎麼用：</b>先看封面的題目，自己想一遍答案，再往左滑一格一格對原文答案。每一點固定放在營區路線的一個地點，考試時沿路回想。<div class="route" style="margin-top:6px">${ROUTE.map(r=>r[0]+' '+r[1]).join(' → ')}</div></div></div>
   <div>${chs.map(c=>`<button class="chip ${c.idx===palChap?'on':''}" onclick="palChap=${c.idx};rPalace()">${c.i} ${c.n}</button>`).join('')}</div>
   ${qs.length?qs.map(d=>`<div class="card"><div class="tag">${d.n}</div><div class="q" style="font-size:16px">${esc(d.q)}</div>${aidsHTML(d)}
-    <div class="row" style="margin-top:10px"><button class="chip" onclick="startSession(['${d.id}'],'mc','考我')">🔤 考我選擇</button><button class="chip" onclick="startSession(['${d.id}'],'order','考我')">🧩 重組</button><button class="chip" onclick="startSession(['${d.id}'],'write','考我')">✍️ 默寫</button></div></div>`).join(''):'<div class="card sub">這章的題目多是短答，直接用口訣和默寫最快。</div>'}`;
+    <div class="row" style="margin-top:10px"><button class="chip" onclick="startSession(['${d.id}'],'flash','考我')">🃏 考我翻卡</button><button class="chip" onclick="startSession(['${d.id}'],'order','考我')">🧩 重組</button><button class="chip" onclick="startSession(['${d.id}'],'write','考我')">✍️ 默寫</button></div></div>`).join(''):'<div class="card sub">這章的題目多是短答，直接用口訣和默寫最快。</div>'}`;
 }
 
 let studyMode='auto';
 function chapIds(i){const ids=DATA.filter(d=>d.ch===CHAPTERS[i].n).map(d=>d.id);return studyMode==='auto'?ids:shuffle(ids)}
-function weakIds(){return pool().filter(d=>card(d.id)).map(d=>({id:d.id,c:card(d.id)})).filter(x=>x.c.n>x.c.ok||x.c.b<=2).sort((a,b)=>(a.c.b-b.c.b)||((b.c.n-b.c.ok)-(a.c.n-a.c.ok))).slice(0,15).map(x=>x.id)}
+function weakIds(){return pool().filter(d=>card(d.id)).map(d=>({id:d.id,s:strength(d.id)})).filter(x=>x.s<60).sort((a,b)=>a.s-b.s).slice(0,15).map(x=>x.id)}
 
 function rSession(){
-  const c=sess.cur,d=byId[c.id],pct=sess.done/(sess.done+sess.q.length+1)*100;
+  const c=sess.cur,d=byId[c.id],pct=sess.done/(sess.done+sess.q.length+1)*100;const kindTag=c.kind==='retry'?'<span class="simtag" style="background:#f7dcd8;color:#c9483b">🔁 剛剛答錯，再一次</span>':c.kind==='boost'?'<span class="simtag" style="background:#dde9f2;color:#3f6b8f">💪 加強練習</span>':'';
   const mname={tf:'⭕ 是非題',mc:'🔤 選擇題',flash:'🃏 翻卡',order:'🧩 重組',write:'✍️ 默寫'}[c.m];
   let body='';
   const after=()=>`<div class="ans" style="font-size:15px"><b>標準答案</b>\n${esc(d.a)}</div>${TIPS[d.id]||items(d.a).length>1?`<div class="hint">${hintHTML(d)}</div>`:''}${aidsHTML(d)}<button class="btn pri" style="margin-top:12px" onclick="nextCard()">下一題 →</button>`;
@@ -670,9 +700,9 @@ function rSession(){
        <button class="btn pri" style="margin-top:12px" onclick="nextCard()">下一題 →</button>`;
     }
   }
-  app.innerHTML=`<div class="top"><button class="x" onclick="quitSess()">✕</button><div class="bar g"><i style="width:${pct}%"></i></div><span class="sub small">${sess.done}/${sess.total}</span></div>
+  app.innerHTML=`<div class="top"><button class="x" onclick="quitSess()">✕</button><div class="bar g"><i style="width:${pct}%"></i></div><span class="sub small">${sess.combo>=2?'🔥'+sess.combo:''}</span></div>
   <div class="card"><div class="row" style="justify-content:space-between"><span class="modebadge">${mname}</span><span class="tag">${esc(d.ch)}｜${d.n}</span></div>
-  <div class="q">${esc(d.q)}${simOf[d.id]?'<span class="simtag">⚠️ 有相似題</span>':''}</div>${body}</div>
+  ${kindTag?`<div style="margin-top:6px">${kindTag}</div>`:''}<div class="q">${esc(d.q)}${simOf[d.id]?'<span class="simtag">⚠️ 有相似題</span>':''}</div>${body}</div>
   <a class="editlink" onclick="openEdit('${d.id}')">✏️ 這題題目或答案有錯？直接更正</a>
   <div class="row sub small" style="justify-content:center">${esc(S.name)} 正在等你餵食 🍖 本輪 +${sess.xp} XP</div>`;
   if(c.m==='write'&&!c.result){const t=document.getElementById('inp');if(t&&!c.input)setTimeout(()=>t.focus(),50)}
@@ -709,15 +739,15 @@ function rBank(){
   app.innerHTML=`<input class="search" placeholder="🔍 搜尋題目或答案關鍵字" value="${esc(bankQ)}" oninput="bankQ=this.value;rBankList()">
    <div id="bchips" class="${q?'hide':''}">${chs.map(c=>`<button class="chip ${c.idx===bankChap?'on':''}" onclick="bankChap=${c.idx};rBank()">${c.i} ${c.n}</button>`).join('')}</div>
    <div class="card" id="blist"></div>
-   <div class="sub small" style="text-align:center">● 灰：未學　● 橘：學習中　● 綠：已會　● 金：熟記</div>`;
+   <div class="sub small" style="text-align:center">強度條：灰＝還沒學・紅＝很不熟・橘＝不太熟・綠＝熟悉・金＝熟記（太久沒複習強度會慢慢下降）</div>`;
   rBankList();
 }
 function rBankList(){
   const q=bankQ.trim();document.getElementById('bchips').classList.toggle('hide',!!q);
   const list=q?pool().filter(d=>(d.q+d.a).includes(q)):DATA.filter(d=>d.ch===CHAPTERS[bankChap].n);
-  const col=id=>{const c=card(id);if(!c)return'#ddd';if(c.b>=5)return'#e9b93a';if(c.b>=3)return'#4f7d4a';return'#e8833a'};
+  const sb=id=>{const n=bars(id);const cl=n===4?'#e9b93a':n===3?'#4f7d4a':n===2?'#e8833a':'#c9483b';return `<span class="sbar">${[1,2,3,4].map(i=>`<i style="height:${3+i*2}px;background:${i<=n?cl:'#e2dbcc'}"></i>`).join('')}</span>`};
   document.getElementById('blist').innerHTML=(list.length?'':'<div class="sub">找不到符合的題目</div>')+list.map(d=>`<div class="qi" onclick="bankOpen['${d.id}']=!bankOpen['${d.id}'];rBankList()">
-    <div class="qq"><span class="dot" style="background:${col(d.id)}"></span><span><span class="sub small">${q?esc(d.ch)+'｜':''}${d.n}　</span>${esc(d.q)}${simOf[d.id]?'<span class="simtag">⚠️ 相似</span>':''}${editedInfo(d.id)?'<span class="edtag">'+editedInfo(d.id)+'</span>':''}</span></div>
+    <div class="qq">${sb(d.id)}<span><span class="sub small">${q?esc(d.ch)+'｜':''}${d.n}　</span>${esc(d.q)}${simOf[d.id]?'<span class="simtag">⚠️ 相似</span>':''}${editedInfo(d.id)?'<span class="edtag">'+editedInfo(d.id)+'</span>':''}</span></div>
     ${bankOpen[d.id]?`<div class="aa">${esc(d.a)}</div>${TIPS[d.id]||items(d.a).length>1?`<div class="hint" style="margin-left:18px">${hintHTML(d)}</div>`:''}<div style="margin-left:18px">${aidsHTML(d)}</div>
     <div class="row" style="margin:8px 0 0 18px"><button class="chip" onclick="event.stopPropagation();startSession(['${d.id}'],'write','單題默寫')">✍️ 默寫這題</button><button class="chip" onclick="event.stopPropagation();startSession(['${d.id}'],'order','單題重組')">🧩 重組這題</button><button class="chip" onclick="event.stopPropagation();openEdit('${d.id}')">✏️ 更正</button></div>`:''}</div>`).join('');
 }
